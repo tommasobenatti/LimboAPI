@@ -48,6 +48,11 @@ Generate mappings from Mojang data or supply the verified MCExp CTD428.1 jar wit
 `-PmappingsJar` (SHA-256 `6ff0f9427495ba07e748eaa9f9eefe04e8481634ed8fe3507cbe586305f3d333`).
 The 26.4 and 26.4.1 reports have identical block, registry, packet and tag data.
 
+If Elytrium Maven is unavailable, supply `-PelytriumBundle=/absolute/path/to/limboapi-1.1.27-MCExp-CTD410.1.jar`.
+Gradle verifies the SHA-256 of the [MCExp release](https://github.com/tommasobenatti/LimboAPI/releases/tag/v1.1.27-MCExp-CTD410.1)
+and extracts only the Commons and FastPrepare dependency classes. The plugin and the adapted factory
+compile from the current checkout. CI generates the mappings once and shares them across proxy targets.
+
 From this repository with JDK 25 selected through `JAVA_HOME`:
 
 ```sh

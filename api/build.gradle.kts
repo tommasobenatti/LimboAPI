@@ -21,10 +21,14 @@ dependencies {
     } else {
         compileOnly(libs.minecraft.velocity.api)
     }
-    api(libs.elytrium.commons.config)
-    api(libs.elytrium.commons.utils)
-    api(libs.elytrium.commons.velocity)
-    api(libs.elytrium.commons.kyori)
+    if (rootProject.extra.has("elytriumDependencies")) {
+        api(rootProject.extra["elytriumDependencies"]!!)
+    } else {
+        api(libs.elytrium.commons.config)
+        api(libs.elytrium.commons.utils)
+        api(libs.elytrium.commons.velocity)
+        api(libs.elytrium.commons.kyori)
+    }
     api(libs.minecraft.adventure.nbt)
 
     compileOnly(libs.tool.spotbugs.annotations)

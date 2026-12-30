@@ -27,12 +27,13 @@ dependencies() {
   compileOnly("org.checkerframework:checker-qual:4.2.3")
   compileOnly("org.jetbrains:annotations:26.0.2")
   implementation(project(":api"))
-  implementation(libs.elytrium.commons.config)
-  implementation(libs.elytrium.commons.utils)
-  implementation(libs.elytrium.commons.velocity)
-  implementation(libs.elytrium.commons.kyori)
-
-  fastPrepare(libs.elytrium.fastprepare) { transitive = false }
+  if (!rootProject.ext.has("elytriumDependencies")) {
+    implementation(libs.elytrium.commons.config)
+    implementation(libs.elytrium.commons.utils)
+    implementation(libs.elytrium.commons.velocity)
+    implementation(libs.elytrium.commons.kyori)
+    fastPrepare(libs.elytrium.fastprepare) { transitive = false }
+  }
   if (project.hasProperty("velocityCtdJar")) {
     compileOnly(files(project.property("velocityCtdJar")))
     annotationProcessor(files(project.property("velocityCtdJar")))
@@ -100,9 +101,11 @@ tasks.named("spotbugsTest") {
 
 shadowJar() {
   // Keep the upstream packet and handlers, but compile our own factory for both compression APIs.
-  from({ zipTree(project.configurations.fastPrepare.singleFile) }) {
-    include("net/elytrium/fastprepare/**")
-    exclude("net/elytrium/fastprepare/PreparedPacketFactory.class")
+  if (!rootProject.ext.has("elytriumDependencies")) {
+    from({ zipTree(project.configurations.fastPrepare.singleFile) }) {
+      include("net/elytrium/fastprepare/**")
+      exclude("net/elytrium/fastprepare/PreparedPacketFactory.class")
+    }
   }
   getArchiveClassifier().set("")
   setArchiveFileName("limboapi-${project.version}.jar")
@@ -326,6 +329,9 @@ File getServerJar(String version) {
     this.println("> Downloading ${version} server...")
     jarFile.getParentFile().mkdirs()
     FileUtils.copyURLToFile(new URL(manifest.downloads.server.url), jarFile)
+    if (!validateServer(jarFile, manifest.downloads.server.sha1)) {
+      throw new GradleException("Invalid Mojang server checksum for ${version}")
+    }
   }
 
   return jarFile
@@ -347,22 +353,19 @@ File generateData(MinecraftVersion version) {
     // Ignored.
   }
 
-  String command
+  String javaName = System.getProperty("os.name").toLowerCase().contains("win") ? "java.exe" : "java"
+  List<String> commandLine = [new File(System.getProperty("java.home"), "bin/" + javaName).absolutePath]
   if (version >= MinecraftVersion.MINECRAFT_1_18) {
-    command = "\"%s\" -DbundlerMainClass=net.minecraft.data.Main -jar \"${jarFile.getAbsolutePath()}\" --reports --server"
+    commandLine.addAll(["-DbundlerMainClass=net.minecraft.data.Main", "-jar", jarFile.absolutePath])
   } else {
-    command = "\"%s\" -cp \"${jarFile.getAbsolutePath()}\" net.minecraft.data.Main --reports --server"
+    commandLine.addAll(["-cp", jarFile.absolutePath, "net.minecraft.data.Main"])
   }
-
-  List<String> commandLine;
-  if (System.getProperty("os.name").toLowerCase().contains("win")) {
-    File java = new File(System.getProperty("java.home"), "bin/java.exe")
-    commandLine = ["cmd", "/c", String.format(command, java)]
-  } else {
-    File java = new File(System.getProperty("java.home"), "bin/java")
-    commandLine = ["bash", "-c", String.format(command, java)]
+  commandLine.addAll(["--reports", "--server"])
+  File log = new File(parent, "generation.log")
+  Process process = new ProcessBuilder(commandLine).directory(parent).redirectErrorStream(true).redirectOutput(log).start()
+  if (process.waitFor() != 0 || getGeneratedCache(version) == null) {
+    throw new GradleException("Failed to generate Minecraft ${version.getVersionName()} reports: ${log}")
   }
-  commandLine.execute([], parent).waitFor()
 
   // Remove/compact files, reduces disk usage from ~2.9gb to ~92mb (or ~9.5mb on a compressed filesystem)
   jarFile.delete()
