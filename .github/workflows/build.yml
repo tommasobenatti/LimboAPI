@@ -32,6 +32,10 @@ jobs:
           curl -fsSL --retry 3 -o "$RUNNER_TEMP/elytrium.jar" \
             https://github.com/tommasobenatti/LimboAPI/releases/download/v1.1.27-MCExp-CTD410.1/limboapi-1.1.27-MCExp-CTD410.1.jar
           echo "3650a6d1c57dab3f51d5205a274c6c75e01c453eb647ca22cdd6abda0c0995e0  $RUNNER_TEMP/elytrium.jar" | sha256sum --check
+      - uses: actions/cache@v4
+        with:
+          path: plugin/build/minecraft
+          key: minecraft-reports-${{ hashFiles('plugin/build.gradle', 'gradle.properties') }}
       - name: Generate the Minecraft mappings once per run
         run: |
           ./gradlew --no-daemon :plugin:generateMappings

@@ -306,6 +306,7 @@ File getGeneratedCache(MinecraftVersion version) {
   return new File(generated, "reports/blocks.json").exists()
           && new File(generated, "reports/${version >= MinecraftVersion.MINECRAFT_1_14 ? "registries" : "items"}.json").exists()
           && new File(generated, "data/minecraft/tags").exists()
+          && (version < MinecraftVersion.MINECRAFT_26_4 || new File(generated, "data/minecraft/worldgen/block_state_provider").isDirectory())
           ? generated : null
 }
 
@@ -387,7 +388,10 @@ File generateData(MinecraftVersion version) {
   FileUtils.deleteDirectory(new File(targetDir, "data/minecraft/recipe"))
   FileUtils.deleteDirectory(new File(targetDir, "data/minecraft/loot_tables"))
   FileUtils.deleteDirectory(new File(targetDir, "data/minecraft/loot_table"))
-  FileUtils.deleteDirectory(new File(targetDir, "data/minecraft/worldgen"))
+  // The 26.4 CONFIG registry includes worldgen/block_state_provider.
+  if (version < MinecraftVersion.MINECRAFT_26_4) {
+    FileUtils.deleteDirectory(new File(targetDir, "data/minecraft/worldgen"))
+  }
   FileUtils.deleteDirectory(new File(targetDir, "data/minecraft/trade_set"))
   FileUtils.deleteDirectory(new File(targetDir, "data/minecraft/villager_trades"))
 
