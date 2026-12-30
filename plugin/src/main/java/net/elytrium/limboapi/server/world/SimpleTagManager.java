@@ -18,6 +18,7 @@
 package net.elytrium.limboapi.server.world;
 
 import com.google.gson.Gson;
+import com.google.gson.reflect.TypeToken;
 import com.velocitypowered.api.network.ProtocolVersion;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
@@ -50,17 +51,30 @@ public class SimpleTagManager {
 
     fluids.forEach((id, protocolId) -> FLUIDS.put(id, Integer.valueOf(protocolId)));
 
-    Map<String, Map<String, List<String>>> tags = gson.fromJson(
+    Map<String, Map<String, List<String>>> tags = readTags(gson, "tags.json");
+    for (WorldVersion version : WorldVersion.values()) {
+      if (version == WorldVersion.MINECRAFT_26_4) {
+        if (version.getMinSupportedVersion().isSupported()) {
+          VERSION_MAP.put(version, new UpdateTagsPacket(gson.fromJson(
+              new InputStreamReader(Objects.requireNonNull(LimboAPI.class.getResourceAsStream("/mapping/tags_26_4.json")), StandardCharsets.UTF_8),
+              new TypeToken<Map<String, Map<String, List<Integer>>>>() { }.getType()
+          )));
+        }
+      } else {
+        VERSION_MAP.put(version, localGetTagsForVersion(tags, version));
+      }
+    }
+  }
+
+  @SuppressWarnings("unchecked")
+  private static Map<String, Map<String, List<String>>> readTags(Gson gson, String filename) {
+    return gson.fromJson(
         new InputStreamReader(
-            Objects.requireNonNull(LimboAPI.class.getResourceAsStream("/mapping/tags.json")),
+            Objects.requireNonNull(LimboAPI.class.getResourceAsStream("/mapping/" + filename)),
             StandardCharsets.UTF_8
         ),
         Map.class
     );
-
-    for (WorldVersion version : WorldVersion.values()) {
-      VERSION_MAP.put(version, localGetTagsForVersion(tags, version));
-    }
   }
 
   public static UpdateTagsPacket getUpdateTagsPacket(ProtocolVersion version) {

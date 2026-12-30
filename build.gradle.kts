@@ -14,7 +14,7 @@ allprojects {
     apply(plugin = "net.minecraftforge.licenser")
 
     group = "net.elytrium.limboapi"
-    version = "1.1.27-MCExp-CTD410.1"
+    version = "1.1.27-MCExp-CTD439.1"
 
     tasks.withType<JavaCompile> {
         sourceCompatibility = JavaVersion.VERSION_25.toString()
@@ -43,21 +43,16 @@ allprojects {
 }
 
 fun getCurrentShortRevision(): String {
-    val isWindows = System.getProperty("os.name")
-        .lowercase()
-        .contains("win")
-
-    val process = if (isWindows) {
-        ProcessBuilder("cmd", "/c", "git rev-parse --short HEAD")
-    } else {
-        ProcessBuilder("bash", "-c", "git rev-parse --short HEAD")
+    val suppliedRevision = providers.gradleProperty("gitRevision").orNull
+    if (suppliedRevision != null) {
+        require(suppliedRevision.matches(Regex("[a-f0-9]{7,40}(-dirty)?")))
+        return suppliedRevision
     }
-    return process
+    val process = ProcessBuilder("git", "describe", "--always", "--dirty", "--abbrev=7", "--exclude=*")
+        .directory(rootDir)
         .start()
-        .inputStream
-        .bufferedReader()
-        .readText()
-        .trim()
+    val revision = process.inputStream.bufferedReader().use { it.readText().trim() }
+    return if (process.waitFor() == 0 && revision.isNotEmpty()) revision else "unknown"
 }
 
 // Make the function available to subprojects via extra properties

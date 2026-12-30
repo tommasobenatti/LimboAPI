@@ -51,13 +51,15 @@ public class LegacyPlayerListItemHook extends LegacyPlayerListItemPacket {
   @Override
   public boolean handle(MinecraftSessionHandler handler) {
     if (handler instanceof BackendPlaySessionHandler) {
-      List<Item> items = this.getItems();
-      for (int i = 0; i < items.size(); ++i) {
-        try {
+      try {
+        ConnectedPlayer player = ((VelocityServerConnection) SERVER_CONN_FIELD.invokeExact((BackendPlaySessionHandler) handler)).getPlayer();
+        UUID initialID = this.plugin.getInitialID(player);
+        if (player.getUniqueId().equals(initialID)) {
+          return super.handle(handler);
+        }
+        List<Item> items = this.getItems();
+        for (int i = 0; i < items.size(); ++i) {
           Item item = items.get(i);
-          ConnectedPlayer player = ((VelocityServerConnection) SERVER_CONN_FIELD.invokeExact((BackendPlaySessionHandler) handler)).getPlayer();
-          UUID initialID = this.plugin.getInitialID(player);
-
           if (player.getUniqueId().equals(item.getUuid())) {
             items.set(i, new Item(initialID)
                 .setDisplayName(item.getDisplayName())
@@ -66,9 +68,9 @@ public class LegacyPlayerListItemHook extends LegacyPlayerListItemPacket {
                 .setName(item.getName())
                 .setProperties(item.getProperties()));
           }
-        } catch (Throwable e) {
-          throw new ReflectionException(e);
         }
+      } catch (Throwable e) {
+        throw new ReflectionException(e);
       }
     }
 

@@ -76,9 +76,17 @@ public class SimpleItemComponentManager {
 
     components.forEach((name, id) -> {
       mapping.get(id).forEach((version, protocolId) -> {
-        ID.computeIfAbsent(cache.get(version), key -> new Object2IntOpenHashMap<>()).put(name, Integer.parseInt(protocolId));
+        ProtocolVersion protocolVersion = cache.get(version);
+        if (protocolVersion != null) {
+          ID.computeIfAbsent(protocolVersion, key -> new Object2IntOpenHashMap<>()).put(name, Integer.parseInt(protocolId));
+        }
       });
     });
+    // Mojang's 26.4.1 registry report is identical to 26.4.
+    ProtocolVersion patch = ProtocolVersion.getProtocolVersion(779);
+    if (patch.isSupported() && !ID.containsKey(patch)) {
+      ID.put(patch, ID.get(ProtocolVersion.getProtocolVersion(778)));
+    }
   }
 
   private final Map<String, Function<ProtocolVersion, WriteableItemComponent>> factory = new HashMap<>();

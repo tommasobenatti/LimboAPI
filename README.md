@@ -2,18 +2,19 @@
 
 # LimboAPI
 
-## MCExp / Velocity-CTD 410 fork
+## MCExp / Velocity-CTD
 
-This fork targets **Velocity-CTD 4.3.1-SNAPSHOT builds 410/411** and **Java 25+**.
-Install the paired MCExp builds of [LimboAPI](https://github.com/tommasobenatti/LimboAPI/releases)
-and [LimboReconnect](https://github.com/tommasobenatti/LimboReconnect/releases).
-Keep existing configuration folders; replace both jars with the proxy stopped.
+This fork targets **Velocity-CTD builds 439/440**, Minecraft 26.4.1 (protocol 779) and **Java 25+**.
+It also supports CTD 428/429 for protocol 778 and CTD 410/411 through Minecraft 26.3.
+For the MCExp upgrade from CTD 428, replace only the LimboAPI plugin jar with the proxy stopped.
+Keep LimboReconnect 1.1.7-MCExp-CTD428.1 and the existing configuration folders.
 Native CTD queue handoffs are supported by the paired `.1` release: players remain in limbo
 while the native queue owns priority, capacity and retry policy. [Queue integration](docs/ctd-native-queue.tdd.md).
 These binaries are specific to CTD and are not advertised as drop-in upstream Velocity builds.
 
-The CTD login lifecycle, nLogin profile events, ForcePack resource-pack responses,
-event futures and session cleanup are adapted and covered by 73 regression tests.
+The CI checks the packaged jar on a loopback proxy with a compressed 26.4.x login.
+The fixture requires all 34 configuration registries, tags, player information, spawn position
+and a chunk. A weekly job checks the latest CTD release against the GitHub asset digest.
 
 The earlier CTD410 build passed a synthetic CONFIG test with ForcePack1.3.75-SNAPSHOT
 and nLogin2.0.18. A later nLogin run refused logins because its local license was

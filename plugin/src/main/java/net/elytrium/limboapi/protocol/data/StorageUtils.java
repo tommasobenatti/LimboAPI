@@ -30,8 +30,10 @@ public class StorageUtils {
       return 13;
     } else if (version.compareTo(ProtocolVersion.MINECRAFT_1_16_4) < 0) {
       return 14;
-    } else {
+    } else if (version.lessThan(ProtocolVersion.MINECRAFT_26_3)) {
       return 15;
+    } else {
+      return 16;
     }
   }
 }

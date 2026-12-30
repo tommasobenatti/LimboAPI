@@ -34,52 +34,51 @@
 
 package net.elytrium.limboapi.injection.packet;
 
-import com.velocitypowered.natives.compression.VelocityCompressor;
-import com.velocitypowered.natives.util.MoreByteBufUtils;
 import com.velocitypowered.proxy.protocol.ProtocolUtils;
 import com.velocitypowered.proxy.protocol.netty.MinecraftCompressDecoder;
 import io.netty.buffer.ByteBuf;
 import io.netty.channel.ChannelHandlerContext;
-import java.util.List;
+import io.netty.channel.ChannelInboundHandlerAdapter;
 import net.elytrium.limboapi.Settings;
 
-public class MinecraftLimitedCompressDecoder extends MinecraftCompressDecoder implements LimboCompressDecoder {
+public class MinecraftLimitedCompressDecoder extends ChannelInboundHandlerAdapter implements LimboCompressDecoder {
 
   private final int threshold;
-  private final VelocityCompressor compressor;
-
+  private final MinecraftCompressDecoder decoder;
   private int uncompressedCap = Settings.IMP.MAIN.MAX_PACKET_LENGTH_TO_SUPPRESS_IT;
 
-  public MinecraftLimitedCompressDecoder(int threshold, VelocityCompressor compressor) {
-    super(threshold, compressor, ProtocolUtils.Direction.SERVERBOUND);
+  public MinecraftLimitedCompressDecoder(int threshold, int level) {
     this.threshold = threshold;
-    this.compressor = compressor;
+    this.decoder = VelocityCompression.decoder(threshold, level);
   }
 
   @Override
-  protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) throws Exception {
-    int claimedUncompressedSize = ProtocolUtils.readVarInt(in);
-    if (claimedUncompressedSize == 0) {
-      out.add(in.retain());
-    } else {
-      if (claimedUncompressedSize > Settings.IMP.MAIN.MAX_SINGLE_GENERIC_PACKET_LENGTH) {
+  public void channelRead(ChannelHandlerContext ctx, Object message) throws Exception {
+    if (message instanceof ByteBuf in) {
+      int claimedSize;
+      try {
+        claimedSize = ProtocolUtils.readVarInt(in.duplicate());
+      } catch (RuntimeException exception) {
+        in.release();
+        throw exception;
+      }
+      if (claimedSize < 0 || claimedSize > Settings.IMP.MAIN.MAX_SINGLE_GENERIC_PACKET_LENGTH) {
+        in.release();
         ctx.close();
-      } else {
-        if (claimedUncompressedSize >= this.threshold && claimedUncompressedSize <= this.uncompressedCap) {
-          ByteBuf compatibleIn = MoreByteBufUtils.ensureCompatible(ctx.alloc(), this.compressor, in);
-          ByteBuf uncompressed = MoreByteBufUtils.preferredBuffer(ctx.alloc(), this.compressor, claimedUncompressedSize);
-          try {
-            this.compressor.inflate(compatibleIn, uncompressed, claimedUncompressedSize);
-            out.add(uncompressed);
-          } catch (Exception e) {
-            uncompressed.release();
-            throw e;
-          } finally {
-            compatibleIn.release();
-          }
-        }
+        return;
+      }
+      if (claimedSize != 0 && (claimedSize < this.threshold || claimedSize > this.uncompressedCap)) {
+        in.release();
+        return;
       }
     }
+    // Velocity owns the buffer here and handles native buffer preferences and decompression validation.
+    this.decoder.channelRead(ctx, message);
+  }
+
+  @Override
+  public void handlerRemoved(ChannelHandlerContext ctx) {
+    this.decoder.handlerRemoved(ctx);
   }
 
   public void setUncompressedCap(int uncompressedCap) {

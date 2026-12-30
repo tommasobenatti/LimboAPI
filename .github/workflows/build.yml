@@ -8,6 +8,8 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+  schedule:
+    - cron: '17 6 * * 1'
 
 permissions:
   contents: read
@@ -18,7 +20,8 @@ jobs:
     timeout-minutes: 20
     strategy:
       matrix:
-        ctd: [410, 411]
+        ctd: [410, 411, 428, 429, 439, 440]
+    if: github.event_name != 'schedule'
     steps:
       - name: Checkout
         uses: actions/checkout@v4.2.2
@@ -32,18 +35,25 @@ jobs:
           CTD_BUILD: ${{ matrix.ctd }}
         run: |
           case "$CTD_BUILD" in
-            410) checksum=7ec86cab7c4187e84ff0312ef2459bd70f96c5484552142b79b82d7c9d25a05d ;;
-            411) checksum=c772d49f3b4d77244ffa028603380d327d6b992e5867c57bde9492da5d1c3f25 ;;
+            410) series=4.3.1; checksum=7ec86cab7c4187e84ff0312ef2459bd70f96c5484552142b79b82d7c9d25a05d ;;
+            411) series=4.3.1; checksum=c772d49f3b4d77244ffa028603380d327d6b992e5867c57bde9492da5d1c3f25 ;;
+            428) series=4.3.2; checksum=598e112ef03142b7238517eb01faaf5c3d0f94316ac6480c9bc3b44fad40f621 ;;
+            429) series=4.3.2; checksum=60b1d81759700660e71e1a1b9b67a2579fd1e0e3dfb46d52bfe76e1422de3714 ;;
+            439) series=4.4.2; checksum=29f42b4766e19eeefc246fb4fa0954fedfa7d1676358455c84b4706b4815e4ec ;;
+            440) series=4.4.2; checksum=9456767e11cae51e80f878b177d6773f111d3b88270fc0c1cb2ee331cc679b39 ;;
             *) exit 1 ;;
           esac
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/velocity-ctd.jar" "https://github.com/GemstoneGG/Velocity-CTD/releases/download/build-$CTD_BUILD/velocity-ctd-fatjar-4.3.1-SNAPSHOT-$CTD_BUILD.jar"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/velocity-ctd.jar" "https://github.com/GemstoneGG/Velocity-CTD/releases/download/build-$CTD_BUILD/velocity-ctd-fatjar-$series-SNAPSHOT-$CTD_BUILD.jar"
           echo "$checksum  $RUNNER_TEMP/velocity-ctd.jar" | sha256sum --check
-      - name: Download verified upstream mappings
-        run: |
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/limboapi-mappings.jar" https://github.com/Elytrium/LimboAPI/releases/download/dev-build/limboapi-1.1.27-SNAPSHOT.jar
-          echo "5d541984b90ca7a88eb49ca5f8cc3a803f5ecdfa6d7ed30b605b72ff94156e40  $RUNNER_TEMP/limboapi-mappings.jar" | sha256sum --check
       - name: Build and verify
-        run: ./gradlew --no-daemon build "-PvelocityCtdJar=$RUNNER_TEMP/velocity-ctd.jar" "-PmappingsJar=$RUNNER_TEMP/limboapi-mappings.jar"
+        run: ./gradlew --no-daemon build "-PvelocityCtdJar=$RUNNER_TEMP/velocity-ctd.jar"
+      - name: Test the packaged plugin in a real proxy
+        if: matrix.ctd >= 428
+        run: |
+          protocol=778
+          if [[ ${{ matrix.ctd }} -ge 439 ]]; then protocol=779; fi
+          python3 tools/ctd_smoke.py --ctd "$RUNNER_TEMP/velocity-ctd.jar" \
+            --limboapi plugin/build/libs/limboapi-*-MCExp-CTD*.jar --world-protocol "$protocol"
       - name: Upload jar and test evidence
         if: always()
         uses: actions/upload-artifact@v4.6.2
@@ -51,6 +61,36 @@ jobs:
           name: LimboAPI-CTD${{ matrix.ctd }}-${{ github.sha }}
           if-no-files-found: warn
           path: |
-            plugin/build/libs/limboapi-*-MCExp-CTD410*.jar
+            plugin/build/libs/limboapi-*-MCExp-CTD*.jar
             plugin/build/test-results/test/TEST-*.xml
             plugin/build/reports/checkstyle/*.xml
+            tools/runtime-*/report.json
+
+  latest:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4.7.0
+        with:
+          distribution: temurin
+          java-version: 25
+      - name: Verify the latest CTD release against the GitHub asset digest
+        run: |
+          set -euo pipefail
+          release=$(curl -fsSL --retry 3 https://api.github.com/repos/GemstoneGG/Velocity-CTD/releases/latest)
+          asset=$(jq -e '.assets[] | select(.name | startswith("velocity-ctd-fatjar-"))' <<< "$release")
+          url=$(jq -er '.browser_download_url' <<< "$asset")
+          digest=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$"))' <<< "$asset")
+          [[ "$url" =~ ^https://github.com/GemstoneGG/Velocity-CTD/releases/download/build-[0-9]+/velocity-ctd-fatjar-[a-zA-Z0-9.-]+\.jar$ ]]
+          echo "Testing $url"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/velocity-ctd.jar" "$url"
+          echo "${digest#sha256:}  $RUNNER_TEMP/velocity-ctd.jar" | sha256sum --check
+      - name: Test without publishing artifacts
+        run: |
+          ./gradlew --no-daemon :plugin:test :plugin:shadowJar "-PvelocityCtdJar=$RUNNER_TEMP/velocity-ctd.jar"
+          python3 tools/ctd_smoke.py --ctd "$RUNNER_TEMP/velocity-ctd.jar" \
+            --limboapi plugin/build/libs/limboapi-*-MCExp-CTD*.jar --world-protocol 779

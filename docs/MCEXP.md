@@ -3,9 +3,8 @@
 ## Supported target
 
 - Java 25 or later; build with JDK 25.
-- Velocity-CTD 4.3.1-SNAPSHOT builds410 and411 verified. The baseline CTD tree at
-  `cf46d4000d252124c280f6361166df57f3d0f7f3` matched build 410 when verified on 24 October 2026.
-- Use the paired MCExp LimboAPI 1.1.27-MCExp-CTD410.1 and LimboReconnect 1.1.7-MCExp-CTD410.1.
+- Velocity-CTD 4.4.2-SNAPSHOT builds 439 and 440 with Minecraft 26.4.1 (protocol 779).
+- Use MCExp LimboAPI 1.1.27-MCExp-CTD439.1 with LimboReconnect 1.1.7-MCExp-CTD428.1.
 - Actual integration inputs: ForcePack 1.3.75-SNAPSHOT and nLogin 2.0.18.
 
 Changes address the reported removed-method login error and concrete event/session
@@ -14,7 +13,7 @@ lifecycle defects. They do not claim compatibility with every Velocity fork or f
 ## Install, reload and rollback
 
 1. Stop the proxy and keep copies of the previous plugin jars.
-2. Replace both plugin jars; leave a single version of each in `plugins/`.
+2. Replace the LimboAPI plugin jar. Keep a single version of each plugin in `plugins/`.
 3. Keep both configuration folders. Do not regenerate or delete configuration files.
 4. Start the proxy and check login, authentication, pack acceptance/refusal and backend restart in staging.
 
@@ -40,32 +39,28 @@ is needed, compare the private backup with later administrator changes before re
 
 ## Build
 
-Download the official [CTD 410 fatjar](https://github.com/GemstoneGG/Velocity-CTD/releases/tag/build-410)
+Download the official [CTD 439 fatjar](https://github.com/GemstoneGG/Velocity-CTD/releases/tag/build-439)
 and verify SHA-256:
 
-`7ec86cab7c4187e84ff0312ef2459bd70f96c5484552142b79b82d7c9d25a05d`
+`29f42b4766e19eeefc246fb4fa0954fedfa7d1676358455c84b4706b4815e4ec`
 
-The optional mapping source is the upstream LimboAPI dev-build for `bfef579`, SHA-256
-`5d541984b90ca7a88eb49ca5f8cc3a803f5ecdfa6d7ed30b605b72ff94156e40`.
-Its [dev-build URL](https://github.com/Elytrium/LimboAPI/releases/tag/dev-build) can move;
-never accept another digest silently. Supply an archived matching jar or omit the
-option and generate Minecraft mappings from source. Only unchanged mapping JSON is
-imported; all plugin classes compile from this repository.
+Generate mappings from Mojang data or supply the verified MCExp CTD428.1 jar with
+`-PmappingsJar` (SHA-256 `6ff0f9427495ba07e748eaa9f9eefe04e8481634ed8fe3507cbe586305f3d333`).
+The 26.4 and 26.4.1 reports have identical block, registry, packet and tag data.
 
 From this repository with JDK 25 selected through `JAVA_HOME`:
 
 ```sh
-./gradlew build -PvelocityCtdJar=/absolute/path/to/velocity-ctd-fatjar-4.3.1-SNAPSHOT-410.jar \
-  -PmappingsJar=/absolute/path/to/limboapi-upstream-bfef579.jar
+./gradlew build -PvelocityCtdJar=/absolute/path/to/velocity-ctd-fatjar-4.4.2-SNAPSHOT-439.jar
 ```
 
-Result: `plugin/build/libs/limboapi-1.1.27-MCExp-CTD410.1.jar`.
+Result: `plugin/build/libs/limboapi-1.1.27-MCExp-CTD439.1.jar`.
 Supply `velocityCtdJar` explicitly: building against the old upstream dependency is
 not the verified CTD path. No Velocity or test classes are bundled. SnakeYAML 2.5 is shaded privately.
 
 ## Validation and limitations
 
-73 focused tests pass, with zero skipped/failed tests. Compilation, Checkstyle,
+The earlier CTD410 release passed 73 focused tests. Compilation, Checkstyle,
 SpotBugs and license tasks pass. The paired `.1` build totals 144 tests. Whole-project coverage was
 not measured and the audit was scoped to login, resource packs, reconnect and resource lifecycle.
 
@@ -94,6 +89,17 @@ GitHub's source archives identify the tagged source; the release asset checksum 
 the uploaded binary. Release publication triggers another read-only CI check.
 
 ## Reproduce the isolated smoke
+
+For the compressed 26.4.1 login and world check, use the packaged plugin and a local CTD fatjar.
+
+```sh
+python3 tools/ctd_smoke.py --ctd /absolute/path/to/velocity-ctd-fatjar-4.4.2-SNAPSHOT-439.jar \
+  --limboapi plugin/build/libs/limboapi-1.1.27-MCExp-CTD439.1.jar --world-protocol 779
+```
+
+The fixture checks successful initialization, 34 distinct CONFIG registries, tags,
+PLAY login, player information, position and a chunk. It exits nonzero on errors or
+an unsupported protocol warning. Use `--world-protocol 778` for builds 428 and 429.
 
 The Python3.11+ standard-library fixture is [tools/ctd_smoke.py](../tools/ctd_smoke.py).
 It requires a local JDK and locally owned third-party jars; none is committed or redistributed.

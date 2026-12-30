@@ -17,6 +17,12 @@ compileJava() {
   getOptions().setEncoding("UTF-8")
 }
 
+configurations {
+  fastPrepare
+  compileOnly.extendsFrom(fastPrepare)
+  testImplementation.extendsFrom(fastPrepare)
+}
+
 dependencies() {
   compileOnly("org.checkerframework:checker-qual:4.2.3")
   compileOnly("org.jetbrains:annotations:26.0.2")
@@ -26,7 +32,7 @@ dependencies() {
   implementation(libs.elytrium.commons.velocity)
   implementation(libs.elytrium.commons.kyori)
 
-  implementation(libs.elytrium.fastprepare)
+  fastPrepare(libs.elytrium.fastprepare) { transitive = false }
   if (project.hasProperty("velocityCtdJar")) {
     compileOnly(files(project.property("velocityCtdJar")))
     annotationProcessor(files(project.property("velocityCtdJar")))
@@ -35,7 +41,6 @@ dependencies() {
     compileOnly(libs.minecraft.velocity.api)
     annotationProcessor(libs.minecraft.velocity.api)
     compileOnly(libs.minecraft.velocity.proxy) // From Elytrium Repo.
-    compileOnly(libs.minecraft.velocity.native)
     testImplementation(libs.minecraft.velocity.proxy)
   }
 
@@ -49,6 +54,7 @@ dependencies() {
   compileOnly(libs.tool.spotbugs.annotations)
   implementation("org.yaml:snakeyaml:2.5")
   testImplementation(platform("org.junit:junit-bom:5.13.4"))
+  testCompileOnly("org.checkerframework:checker-qual:4.2.3")
   testImplementation("org.junit.jupiter:junit-jupiter")
   testImplementation("org.mockito:mockito-core:5.20.0")
   testRuntimeOnly("org.junit.platform:junit-platform-launcher")
@@ -93,6 +99,11 @@ tasks.named("spotbugsTest") {
 }
 
 shadowJar() {
+  // Keep the upstream packet and handlers, but compile our own factory for both compression APIs.
+  from({ zipTree(project.configurations.fastPrepare.singleFile) }) {
+    include("net/elytrium/fastprepare/**")
+    exclude("net/elytrium/fastprepare/PreparedPacketFactory.class")
+  }
   getArchiveClassifier().set("")
   setArchiveFileName("limboapi-${project.version}.jar")
 
@@ -204,7 +215,8 @@ enum MinecraftVersion {
   MINECRAFT_1_21_11,
   MINECRAFT_26_1,
   MINECRAFT_26_2,
-  MINECRAFT_26_3
+  MINECRAFT_26_3,
+  MINECRAFT_26_4
 
   public static final List<MinecraftVersion> WORLD_VERSIONS = List.of(
     MINECRAFT_1_13,
@@ -230,6 +242,7 @@ enum MinecraftVersion {
     MINECRAFT_26_1,
     MINECRAFT_26_2,
     MINECRAFT_26_3,
+    MINECRAFT_26_4,
   )
 
   public static final MinecraftVersion MINIMUM_VERSION = MINECRAFT_1_7_2
@@ -248,7 +261,7 @@ enum MinecraftVersion {
 }
 
 project.ext.dataDirectory = new File(this.getLayout().getBuildDirectory().get().getAsFile(), "minecraft")
-project.ext.generatedDir = new File(this.getLayout().getBuildDirectory().get().getAsFile(), "generated/minecraft")
+project.ext.generatedDir = new File(this.getLayout().getBuildDirectory().get().getAsFile(), "generated/minecraft-data-${gameVersion}")
 project.ext.versionManifestFile = new File(dataDirectory, "manifest.json")
 
 tasks.register("downloadManifest") {
@@ -756,8 +769,60 @@ void generateTags(File targetDir, Map<MinecraftVersion, File> tagDirs) {
           }).sort()]
       })
 
-      tagsFile.write(JsonOutput.prettyPrint(JsonOutput.toJson(mergedTags)), "UTF-8")
+      tagsFile.write(JsonOutput.prettyPrint(JsonOutput.toJson(new TreeMap<>(mergedTags))), "UTF-8")
   }
+}
+
+void generateMinecraft264Registries(File targetDir, File dataDir) {
+  File result = new File(targetDir, "registries_26_4.json")
+  if (!checkIsCacheValid(result)) {
+    return
+  }
+
+  // The vanilla synchronized registries, excluding the dimensions and biomes built by Limbo.
+  List<String> names = [
+      "chat_type", "trim_pattern", "trim_material", "wolf_variant", "wolf_sound_variant", "pig_variant", "pig_sound_variant",
+      "frog_variant", "cat_variant", "cat_sound_variant", "cow_variant", "cow_sound_variant", "chicken_variant",
+      "chicken_sound_variant", "zombie_nautilus_variant", "painting_variant", "sulfur_cube_archetype", "damage_type",
+      "banner_pattern", "enchantment", "jukebox_song", "instrument", "test_environment", "test_instance", "dialog",
+      "world_clock", "timeline", "decorated_pot_pattern", "block_transformer", "worldgen/block_state_provider",
+      "block_sound_set", "dispense_behavior"
+  ]
+  Map<String, Map<String, Object>> registries = new LinkedHashMap<>()
+  names.each({ name ->
+    Map<String, Object> entries = new TreeMap<>()
+    new File(dataDir, "data/minecraft/${name}").eachFileMatch(FileType.FILES, ~/.*\.json/, { entry ->
+      entries.put("minecraft:" + FilenameUtils.removeExtension(entry.name), new JsonSlurper().parse(entry))
+    })
+    registries.put("minecraft:${name}", entries)
+  })
+  result.write(JsonOutput.prettyPrint(JsonOutput.toJson(registries)), "UTF-8")
+}
+
+void generateMinecraft264Tags(File targetDir, File dataDir, Map<String, Object> registryReport) {
+  File result = new File(targetDir, "tags_26_4.json")
+  if (!checkIsCacheValid(result)) {
+    return
+  }
+
+  Map<String, Map<String, Integer>> ids = registryReport.collectEntries({ name, registry ->
+    [name, registry.entries.collectEntries({ key, entry -> [key, entry.protocol_id] })]
+  })
+  Map<String, Map<String, Object>> synchronizedRegistries =
+      new JsonSlurper().parse(new File(targetDir, "registries_26_4.json"))
+  synchronizedRegistries.each({ name, entries ->
+    Map<String, Integer> entryIds = new LinkedHashMap<>()
+    entries.keySet().eachWithIndex({ key, index -> entryIds.put(key, index) })
+    ids.put(name, entryIds)
+  })
+  Map<String, String> directories = ids.keySet().collectEntries({ name -> [name.substring("minecraft:".length()), name] })
+  Map<String, Map<String, List<Integer>>> tags = getTags(new File(dataDir, "data/minecraft/tags"), directories)
+      .collectEntries({ name, entries ->
+        [name, entries.collectEntries({ tag, values ->
+          [tag, values.collect({ id -> ids[name][id] }).findAll({ id -> id != null }).unique().sort()]
+        }).sort()]
+      }).sort()
+  result.write(JsonOutput.prettyPrint(JsonOutput.toJson(tags)), "UTF-8")
 }
 
 tasks.register("generateMappings") {
@@ -795,6 +860,9 @@ tasks.register("generateMappings") {
           })
 
   this.generateTags(targetDir, tags)
+  File data264 = generated[MinecraftVersion.MINECRAFT_26_4]
+  this.generateMinecraft264Registries(targetDir, data264)
+  this.generateMinecraft264Tags(targetDir, data264, registriesReports[MinecraftVersion.MINECRAFT_26_4])
   }
 }
 
@@ -804,7 +872,7 @@ if (project.hasProperty("mappingsJar")) {
       include("mapping/*.json")
       exclude { entry -> file("src/main/resources/${entry.path}").isFile() }
     }
-    into(generatedDir)
+    into(layout.buildDirectory.dir("generated/imported-mappings"))
   }
   processResources.dependsOn(importMappings)
   sourceSets.main.resources.srcDir(tasks.named("importMappings"))

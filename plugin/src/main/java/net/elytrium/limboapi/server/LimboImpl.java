@@ -250,7 +250,11 @@ public class LimboImpl implements Limbo {
     this.createRegistrySyncModern(configPackets, ProtocolVersion.MINECRAFT_1_21_5, ProtocolVersion.MINECRAFT_1_21_9);
     this.createRegistrySyncModern(configPackets, ProtocolVersion.MINECRAFT_1_21_11, ProtocolVersion.MINECRAFT_1_21_11);
     this.createRegistrySyncModern(configPackets, ProtocolVersion.MINECRAFT_26_1, ProtocolVersion.MINECRAFT_26_2);
-    this.createRegistrySyncModern(configPackets, ProtocolVersion.MINECRAFT_26_3, ProtocolVersion.MAXIMUM_VERSION);
+    this.createRegistrySyncModern(configPackets, ProtocolVersion.MINECRAFT_26_3, ProtocolVersion.MINECRAFT_26_3);
+    ProtocolVersion minecraft264 = ProtocolVersion.getProtocolVersion(778);
+    if (minecraft264.isSupported()) {
+      this.createRegistrySyncModern(configPackets, minecraft264, ProtocolVersion.MAXIMUM_VERSION);
+    }
     if (this.shouldUpdateTags) {
       configPackets.prepare(this::createTagsUpdate, ProtocolVersion.MINECRAFT_1_20_2);
     } else {
@@ -300,6 +304,13 @@ public class LimboImpl implements Limbo {
     JoinGamePacket join = this.createJoinGamePacket(from);
 
     CompoundBinaryTag registryTag = join.getRegistry();
+    if (from.getProtocol() >= 778) {
+      CompoundBinaryTag.Builder registries = CompoundBinaryTag.builder()
+          .put("minecraft:dimension_type", registryTag.getCompound("minecraft:dimension_type"))
+          .put("minecraft:worldgen/biome", registryTag.getCompound("minecraft:worldgen/biome"));
+      Minecraft264Registries.get().forEach((registry, entries) -> registries.put(registry, this.createRegistry(registry, entries)));
+      registryTag = registries.build();
+    }
     for (String key : registryTag.keySet()) {
       CompoundBinaryTag entry = registryTag.getCompound(key);
 

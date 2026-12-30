@@ -39,7 +39,8 @@ public enum WorldVersion {
   MINECRAFT_1_21_11(ProtocolVersion.MINECRAFT_1_21_11),
   MINECRAFT_26_1(ProtocolVersion.MINECRAFT_26_1),
   MINECRAFT_26_2(ProtocolVersion.MINECRAFT_26_2),
-  MINECRAFT_26_3(EnumSet.range(ProtocolVersion.MINECRAFT_26_3, ProtocolVersion.MAXIMUM_VERSION));
+  MINECRAFT_26_3(ProtocolVersion.MINECRAFT_26_3),
+  MINECRAFT_26_4(EnumUniverse.versionsWithPatch(778, 779));
 
   private static final EnumMap<ProtocolVersion, WorldVersion> MC_VERSION_TO_ITEM_VERSIONS = new EnumMap<>(ProtocolVersion.class);
   private static final Map<String, WorldVersion> KEY_LOOKUP = Map.copyOf(EnumUniverse.createProtocolLookup(values()));
@@ -65,13 +66,15 @@ public enum WorldVersion {
   static {
     for (WorldVersion version : WorldVersion.values()) {
       for (ProtocolVersion protocolVersion : version.getVersions()) {
-        MC_VERSION_TO_ITEM_VERSIONS.put(protocolVersion, version);
+        if (protocolVersion.isSupported()) {
+          MC_VERSION_TO_ITEM_VERSIONS.put(protocolVersion, version);
+        }
       }
     }
   }
 
   public static WorldVersion parse(String from) {
-    return KEY_LOOKUP.getOrDefault(from, LEGACY);
+    return "26.4.1".equals(from) ? MINECRAFT_26_4 : KEY_LOOKUP.getOrDefault(from, LEGACY);
   }
 
   public static WorldVersion from(ProtocolVersion protocolVersion) {

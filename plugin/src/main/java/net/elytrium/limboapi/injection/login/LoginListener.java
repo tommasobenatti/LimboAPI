@@ -45,8 +45,6 @@ import com.velocitypowered.api.proxy.crypto.IdentifiedKey;
 import com.velocitypowered.api.proxy.player.TabList;
 import com.velocitypowered.api.util.GameProfile;
 import com.velocitypowered.api.util.UuidUtils;
-import com.velocitypowered.natives.compression.VelocityCompressor;
-import com.velocitypowered.natives.util.Natives;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.config.VelocityConfiguration;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
@@ -59,7 +57,6 @@ import com.velocitypowered.proxy.crypto.IdentifiedKeyImpl;
 import com.velocitypowered.proxy.network.Connections;
 import com.velocitypowered.proxy.protocol.StateRegistry;
 import com.velocitypowered.proxy.protocol.VelocityConnectionEvent;
-import com.velocitypowered.proxy.protocol.netty.MinecraftCompressorAndLengthEncoder;
 import com.velocitypowered.proxy.protocol.packet.ServerLoginSuccessPacket;
 import com.velocitypowered.proxy.protocol.packet.SetCompressionPacket;
 import io.netty.channel.ChannelHandler;
@@ -82,6 +79,7 @@ import net.elytrium.limboapi.injection.dummy.ClosedMinecraftConnection;
 import net.elytrium.limboapi.injection.dummy.DummyEventPool;
 import net.elytrium.limboapi.injection.login.confirmation.LoginConfirmHandler;
 import net.elytrium.limboapi.injection.packet.ServerLoginSuccessHook;
+import net.elytrium.limboapi.injection.packet.VelocityCompression;
 import net.elytrium.limboapi.injection.tablist.RewritingKeyedVelocityTabList;
 import net.elytrium.limboapi.injection.tablist.RewritingVelocityTabList;
 import net.elytrium.limboapi.injection.tablist.RewritingVelocityTabListLegacy;
@@ -198,29 +196,14 @@ public class LoginListener {
               ChannelPipeline pipeline = connection.getChannel().pipeline();
               boolean compressionEnabled = threshold >= 0 && connection.getProtocolVersion().compareTo(ProtocolVersion.MINECRAFT_1_8) >= 0
                   && pipeline.context(Connections.FRAME_ENCODER) != null;
+              boolean deferCompression = compressionEnabled && connection.getProtocolVersion().getProtocol() >= 778;
               if (compressionEnabled) {
                 connection.write(new SetCompressionPacket(threshold));
-                this.plugin.fixDecompressor(pipeline, threshold, true);
-                if (!Settings.IMP.MAIN.COMPATIBILITY_MODE) {
-                  pipeline.addFirst(Connections.COMPRESSION_ENCODER, new ChannelOutboundHandlerAdapter());
-                } else {
-                  int level = this.server.getConfiguration().getCompressionLevel();
-                  VelocityCompressor compressor = Natives.compress.get().create(level);
-                  pipeline.addBefore(Connections.MINECRAFT_ENCODER, Connections.COMPRESSION_ENCODER,
-                      new MinecraftCompressorAndLengthEncoder(threshold, compressor));
-                  pipeline.remove(Connections.FRAME_ENCODER);
-                }
               }
-
-              if (!Settings.IMP.MAIN.COMPATIBILITY_MODE) {
-                pipeline.remove(Connections.FRAME_ENCODER);
-              }
-
-              this.plugin.inject3rdParty(player, connection, pipeline);
-              if (compressionEnabled) {
-                pipeline.fireUserEventTriggered(VelocityConnectionEvent.COMPRESSION_ENABLED);
+              if (deferCompression) {
+                loginHandler.setAfterAcknowledgement(() -> this.installLoginPipeline(player, connection, pipeline, threshold, true));
               } else {
-                pipeline.fireUserEventTriggered(VelocityConnectionEvent.COMPRESSION_DISABLED);
+                this.installLoginPipeline(player, connection, pipeline, threshold, compressionEnabled);
               }
 
               VelocityConfiguration configuration = this.server.getConfiguration();
@@ -235,7 +218,10 @@ public class LoginListener {
               success.setUuid(playerUniqueID);
               success.setSessionId(this.server.getSessionId());
 
-              if (Settings.IMP.MAIN.COMPATIBILITY_MODE) {
+              if (deferCompression) {
+                VelocityLoginSupport.enableLoginCompression(success);
+                connection.write(success);
+              } else if (Settings.IMP.MAIN.COMPATIBILITY_MODE) {
                 connection.write(success);
               } else {
                 ServerLoginSuccessHook successHook = new ServerLoginSuccessHook();
@@ -276,6 +262,28 @@ public class LoginListener {
         }
       }
     }
+  }
+
+  private void installLoginPipeline(ConnectedPlayer player, MinecraftConnection connection, ChannelPipeline pipeline,
+                                    int threshold, boolean compressionEnabled) {
+    if (compressionEnabled) {
+      this.plugin.fixDecompressor(pipeline, threshold, true);
+      if (Settings.IMP.MAIN.COMPATIBILITY_MODE) {
+        int level = this.server.getConfiguration().getCompressionLevel();
+        pipeline.addBefore(Connections.MINECRAFT_ENCODER, Connections.COMPRESSION_ENCODER, VelocityCompression.encoder(threshold, level));
+        pipeline.remove(Connections.FRAME_ENCODER);
+      } else {
+        pipeline.addFirst(Connections.COMPRESSION_ENCODER, new ChannelOutboundHandlerAdapter());
+      }
+    }
+
+    if (!Settings.IMP.MAIN.COMPATIBILITY_MODE) {
+      pipeline.remove(Connections.FRAME_ENCODER);
+    }
+
+    this.plugin.inject3rdParty(player, connection, pipeline);
+    pipeline.fireUserEventTriggered(compressionEnabled
+        ? VelocityConnectionEvent.COMPRESSION_ENABLED : VelocityConnectionEvent.COMPRESSION_DISABLED);
   }
 
   private void fireRegisterEvent(ConnectedPlayer player, MinecraftConnection connection,

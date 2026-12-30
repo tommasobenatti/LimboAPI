@@ -18,7 +18,6 @@
 package net.elytrium.limboapi.injection.packet;
 
 import com.velocitypowered.api.network.ProtocolVersion;
-import com.velocitypowered.api.util.GameProfile;
 import com.velocitypowered.proxy.connection.MinecraftSessionHandler;
 import com.velocitypowered.proxy.connection.backend.BackendPlaySessionHandler;
 import com.velocitypowered.proxy.connection.backend.VelocityServerConnection;
@@ -45,7 +44,7 @@ public class UpsertPlayerInfoHook extends UpsertPlayerInfoPacket {
 
   private final LimboAPI plugin;
 
-  private UpsertPlayerInfoHook(LimboAPI plugin) {
+  UpsertPlayerInfoHook(LimboAPI plugin) {
     this.plugin = plugin;
   }
 
@@ -55,19 +54,23 @@ public class UpsertPlayerInfoHook extends UpsertPlayerInfoPacket {
       try {
         ConnectedPlayer player = ((VelocityServerConnection) SERVER_CONN_FIELD.invokeExact((BackendPlaySessionHandler) handler)).getPlayer();
         UUID initialID = this.plugin.getInitialID(player);
+        UUID playerId = player.getUniqueId();
+        if (playerId.equals(initialID)) {
+          return super.handle(handler);
+        }
         List<Entry> items = this.getEntries();
 
         for (int i = 0; i < items.size(); ++i) {
           Entry item = items.get(i);
 
-          if (player.getUniqueId().equals(item.getProfileId())) {
+          if (playerId.equals(item.getProfileId())) {
             Entry fixedEntry = new Entry(initialID);
             fixedEntry.setDisplayName(item.getDisplayName());
             fixedEntry.setGameMode(item.getGameMode());
             fixedEntry.setLatency(item.getLatency());
-            fixedEntry.setDisplayName(item.getDisplayName());
-            if (item.getProfile() != null && item.getProfile().getId().equals(player.getUniqueId())) {
-              fixedEntry.setProfile(new GameProfile(initialID, item.getProfile().getName(), item.getProfile().getProperties()));
+            fixedEntry.setShowHat(item.isShowHat());
+            if (item.getProfile() != null && item.getProfile().getId().equals(playerId)) {
+              fixedEntry.setProfile(item.getProfile().withId(initialID));
             } else {
               fixedEntry.setProfile(item.getProfile());
             }

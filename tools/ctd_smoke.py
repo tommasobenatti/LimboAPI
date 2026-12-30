@@ -15,11 +15,13 @@ import socket
 import socketserver
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import tomllib
 import uuid
 import zipfile
+import zlib
 
 
 HERE = Path(__file__).resolve().parent
@@ -185,7 +187,11 @@ def section(text, name, replacement):
 def prepare(runtime, args, proxy_port, backend_port, http_port, pack):
     plugins = runtime / 'plugins'
     plugins.mkdir(parents=True)
-    sources = [(args.limboapi, 'limboapi.jar'), (args.reconnect, 'limboreconnect.jar'), (FORCEPACK, 'forcepack.jar')]
+    sources = [(args.limboapi, 'limboapi.jar')]
+    if args.reconnect:
+        sources.append((args.reconnect, 'limboreconnect.jar'))
+    if FORCEPACK:
+        sources.append((FORCEPACK, 'forcepack.jar'))
     if args.with_nlogin:
         sources.append((NLOGIN, 'nlogin.jar'))
     manifest = {}
@@ -196,10 +202,12 @@ def prepare(runtime, args, proxy_port, backend_port, http_port, pack):
 
     fixture_classes = runtime / 'fixture-classes'
     fixture_classes.mkdir()
-    subprocess.run([str(JAVA.parent / 'javac'), '--release', '25', '-proc:none', '-classpath', str(CTD),
-                    '-d', str(fixture_classes), str(HERE / 'SmokeReload.java')], check=True)
+    fixture = 'SmokeWorld' if args.world_protocol else 'SmokeReload'
+    subprocess.run([str(JAVA.parent / 'javac'), '--release', '25', '-proc:none', '-classpath',
+                    os.pathsep.join([str(CTD), str(args.limboapi.resolve())]),
+                    '-d', str(fixture_classes), str(HERE / (fixture + '.java'))], check=True)
     fixture_description = {'id': 'mcexp-smoke-reload', 'name': 'Disposable smoke reload fixture', 'version': '1',
-                           'main': 'mcexp.smoke.SmokeReload', 'dependencies': [{'id': 'limboapi', 'optional': False}]}
+                           'main': 'mcexp.smoke.' + fixture, 'dependencies': [{'id': 'limboapi', 'optional': False}]}
     (fixture_classes / 'velocity-plugin.json').write_text(json.dumps(fixture_description))
     with zipfile.ZipFile(plugins / 'smoke-reload-fixture.jar', 'w') as archive:
         for source in fixture_classes.rglob('*'):
@@ -211,7 +219,7 @@ def prepare(runtime, args, proxy_port, backend_port, http_port, pack):
     changes = [('', 'bind', json.dumps(f'127.0.0.1:{proxy_port}')), ('', 'online-mode', 'false'),
                ('', 'offline-mode-encryption', 'false'), ('', 'force-key-authentication', 'false'),
                ('', 'enforce-chat-signing', 'false'), ('', 'player-info-forwarding-mode', '"none"'),
-               ('advanced', 'compression-threshold', '-1'), ('advanced', 'login-ratelimit', '0'),
+               ('advanced', 'compression-threshold', '256' if args.world_protocol else '-1'), ('advanced', 'login-ratelimit', '0'),
                ('advanced', 'read-timeout', '75000'),
                ('advanced', 'login-timeout', '15000'), ('advanced', 'haproxy-protocol', 'false'),
                ('queue', 'enabled', 'false'), ('redis', 'enabled', 'false'), ('query', 'enabled', 'false')]
@@ -235,12 +243,22 @@ def prepare(runtime, args, proxy_port, backend_port, http_port, pack):
 
     limbo = plugins / 'limboapi'
     limbo.mkdir()
+    maximum = 'LATEST' if args.world_protocol else '1_21_4'
     (limbo / 'config.yml').write_text('main:\n  check-for-updates: false\n  compatibility-mode: true\n'
-                                     '  prepare-min-version: "1_20_2"\n  prepare-max-version: "1_21_4"\n'
+                                     f'  prepare-min-version: "1_20_2"\n  prepare-max-version: "{maximum}"\n'
                                      '  pre-limbo-profile-request-plugins: [floodgate, geyser, nlogin]\n')
-    reconnect = plugins / 'limboreconnect'
-    reconnect.mkdir()
-    (reconnect / 'config.yml').write_text('use-limbo: true\ndebug: true\n')
+    if args.reconnect:
+        reconnect = plugins / 'limboreconnect'
+        reconnect.mkdir()
+        (reconnect / 'config.yml').write_text('use-limbo: true\ndebug: true\n')
+    bstats = plugins / 'bStats'
+    bstats.mkdir()
+    (bstats / 'config.yml').write_text('enabled: false\nserverUuid: "00000000-0000-0000-0000-000000000000"\n')
+    (bstats / 'config.txt').write_text('enabled=false\nserver-uuid=00000000-0000-0000-0000-000000000000\n'
+                                      'log-errors=false\nlog-sent-data=false\nlog-response-status-text=false\n')
+    if args.world_protocol:
+        (runtime / 'inputs.json').write_text(json.dumps(manifest, indent=2) + '\n')
+        return
 
     with zipfile.ZipFile(FORCEPACK) as archive:
         force = archive.read('config.toml').decode()
@@ -256,11 +274,6 @@ def prepare(runtime, args, proxy_port, backend_port, http_port, pack):
     forcepack = plugins / 'forcepack'
     forcepack.mkdir()
     (forcepack / 'config.toml').write_text(force)
-    bstats = plugins / 'bStats'
-    bstats.mkdir()
-    (bstats / 'config.yml').write_text('enabled: false\nserverUuid: "00000000-0000-0000-0000-000000000000"\n')
-    (bstats / 'config.txt').write_text('enabled=false\nserver-uuid=00000000-0000-0000-0000-000000000000\n'
-                                      'log-errors=false\nlog-sent-data=false\nlog-response-status-text=false\n')
     if args.with_nlogin:
         # This is a pristine bundled template, never a settings file from an existing server.
         with zipfile.ZipFile(NLOGIN) as loader:
@@ -363,6 +376,68 @@ def client(proxy_port, report, hold_config_seconds=0):
                     return
 
 
+def world_client(proxy_port, protocol):
+    """26.4.x switches framing only after the uncompressed login acknowledgement."""
+    with socket.create_connection(('127.0.0.1', proxy_port), timeout=10) as stream:
+        packet(stream, 0, vint(protocol) + string('localhost') + struct.pack('>H', proxy_port) + vint(2))
+        packet(stream, 0, string('Smoke' + str(protocol)) + uuid.uuid4().bytes)
+        code, payload = read_packet(stream)
+        if code != 3 or take_vint(payload)[0] != 256:
+            raise ValueError('Missing compression threshold')
+        code, payload = read_packet(stream)
+        if code != 2 or not payload[-1] & 2:
+            raise ValueError('Missing compressed login option')
+        packet(stream, 3)
+        settings = string('en_us') + b'\x0a\x00\x01\x7f\x01\x00\x01\x00'
+        packet(stream, 0, vint(0) + settings)
+        packet(stream, 0, vint(2) + string('minecraft:brand') + string('SmokeHarness'))
+
+        registries = set()
+        tags = False
+        playing = False
+        play = set()
+        for _ in range(128):
+            size = read_vint(stream)
+            if size > 8 * 1024 * 1024:
+                raise ValueError('Oversized frame')
+            frame = exact(stream, size)
+            length, offset = take_vint(frame)
+            if length > 8 * 1024 * 1024:
+                raise ValueError('Oversized compressed frame')
+            body = frame[offset:]
+            if length:
+                inflater = zlib.decompressobj()
+                body = inflater.decompress(body, length + 1)
+                if len(body) != length or not inflater.eof:
+                    raise ValueError('Invalid decompressed length')
+            code, offset = take_vint(body)
+            payload = body[offset:]
+            if playing:
+                if code == 33:
+                    raise ValueError('Disconnected in PLAY')
+                play.add(code)
+                if {51, 74, 47} <= play:
+                    break
+            elif code == 7:
+                registries.add(take_string(payload)[0])
+            elif code == 14:
+                tags = bool(payload)
+            elif code == 3:
+                packet(stream, 0, vint(3))
+                playing = True
+            elif code == 2:
+                raise ValueError('Disconnected in CONFIG')
+        stream.shutdown(socket.SHUT_WR)
+        stream.settimeout(3)
+        try:
+            while stream.recv(8192):
+                pass
+        except socket.timeout:
+            pass
+        return {'protocol': protocol, 'registries': len(registries), 'tags': tags, 'play': sorted(play),
+                'passed': len(registries) == 34 and tags and {51, 74, 47, 72} <= play}
+
+
 def exercise_reloads(process, runtime, report):
     files = [runtime / 'plugins/limboapi/config.yml', runtime / 'plugins/limboreconnect/config.yml']
     marker = '# Smoke administrator comment: preserve across reloads\nsmoke-extra-empty-list: []\n'
@@ -388,10 +463,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--java', type=Path, default=JAVA)
     parser.add_argument('--ctd', type=Path, required=True)
-    parser.add_argument('--forcepack', type=Path, required=True)
+    parser.add_argument('--forcepack', type=Path)
     parser.add_argument('--nlogin', type=Path)
     parser.add_argument('--limboapi', type=Path, required=True)
-    parser.add_argument('--reconnect', type=Path, required=True)
+    parser.add_argument('--reconnect', type=Path)
+    parser.add_argument('--world-protocol', type=int, choices=[778, 779], help='Run a compressed 26.4.x login and receive a Limbo chunk')
     parser.add_argument('--with-nlogin', action='store_true')
     parser.add_argument('--native-queue', action='store_true', help='Enable the real local CTD queue; Redis stays disabled')
     parser.add_argument('--startup-only', action='store_true')
@@ -400,18 +476,24 @@ def main():
     args = parser.parse_args()
     JAVA = args.java.resolve()
     CTD = args.ctd.resolve()
-    FORCEPACK = args.forcepack.resolve()
+    FORCEPACK = args.forcepack.resolve() if args.forcepack else None
     NLOGIN = args.nlogin.resolve() if args.nlogin else None
     if args.with_nlogin and NLOGIN is None:
         parser.error('--with-nlogin requires --nlogin pointing to a locally owned jar')
     if args.hold_config_seconds < 0 or args.hold_config_seconds > 45:
         parser.error('--hold-config-seconds must be between 0 and 45 for this bounded fixture')
-    for path in [JAVA, CTD, FORCEPACK, args.limboapi, args.reconnect] + ([NLOGIN] if args.with_nlogin else []):
+    if args.world_protocol and (args.with_nlogin or FORCEPACK or args.hold_config_seconds or args.startup_only):
+        parser.error('--world-protocol runs the standalone world fixture')
+    if not args.world_protocol and not (FORCEPACK and args.reconnect):
+        parser.error('The ForcePack fixture requires --forcepack and --reconnect')
+    for path in [JAVA, CTD, args.limboapi, FORCEPACK, args.reconnect] + ([NLOGIN] if args.with_nlogin else []):
+        if path is None:
+            continue
         if not path.is_file():
             parser.error('Missing required input: ' + str(path))
     os.umask(0o077)
-    runtime = HERE / ('runtime-' + time.strftime('%Y%m%dT%H%M%S') + ('-nlogin' if args.with_nlogin else ''))
-    runtime.mkdir(mode=0o700)
+    prefix = 'runtime-' + time.strftime('%Y%m%dT%H%M%S') + ('-nlogin' if args.with_nlogin else '')
+    runtime = Path(tempfile.mkdtemp(prefix=prefix + '-', dir=HERE))
     backend = Backend(('127.0.0.1', 0), BackendHandler)
     backend.events = []
     pack_http = LocalHTTPServer(('127.0.0.1', 0), PackHandler)
@@ -427,7 +509,7 @@ def main():
               'native_queue_enabled': args.native_queue, 'distributed_redis': False,
               'backend_bind': backend.server_address, 'pack_http_bind': pack_http.server_address,
               'limits': ['No premium account, license, production settings, database or credentials copied.',
-                         'Synthetic protocol765 client; no resource rendering, auth success or playable world asserted.',
+                         'Synthetic client; no resource rendering, auth success or playable world asserted.',
                          'Fake backend is local and supplies only login and CONFIG finish packets.']}
     print(f'Prepared private disposable runtime: {runtime}', flush=True)
     if args.prepare_only:
@@ -457,7 +539,9 @@ def main():
                     report['early_exit'] = process.returncode
                     break
                 time.sleep(0.2)
-            if report.get('startup_done') and not args.startup_only:
+            if report.get('startup_done') and args.world_protocol:
+                report['world'] = world_client(proxy_port, args.world_protocol)
+            elif report.get('startup_done') and not args.startup_only:
                 report['attempts'] = []
                 final_label = 'after-same-session-hold' if args.hold_config_seconds else 'after-identity-timer'
                 final_delay = 0 if args.hold_config_seconds else 36
@@ -499,7 +583,8 @@ def main():
         report['binary_errors'] = re.findall(r'(?m)^.*(?:NoSuchMethodError|NoSuchFieldError|ClassNotFoundException|'
                                             r'NoClassDefFoundError|ExceptionInInitializerError|ClassCastException|IllegalReferenceCountException).*$' , text)
         report['error_lines'] = [line for line in text.splitlines() if ' ERROR]' in line or ' ERROR ' in line]
-        report['plugins_loaded'] = all('Loaded plugin ' + name + ' ' in text for name in ('limboapi', 'limboreconnect'))
+        required_plugins = ['limboapi'] + (['limboreconnect'] if args.reconnect else [])
+        report['plugins_loaded'] = all('Loaded plugin ' + name + ' ' in text for name in required_plugins)
         report['forcepack_success_observed'] = 'sent status: SUCCESSFUL' in text
         report['api_reload_completions'] = text.count('SMOKE LimboAPI reload complete')
         report['reconnect_reload_completions'] = text.count('LimboReconnect reloaded')
@@ -514,7 +599,11 @@ def main():
         checks = {'startup': report.get('startup_done', False), 'plugins_loaded': report['plugins_loaded'],
                   'no_binary_errors': not report['binary_errors'], 'no_errors': not report['error_lines'],
                   'graceful_exit': report['process_exit'] == 0, 'listeners_closed': report['listeners_closed']}
-        if not args.startup_only:
+        checks['limbo_initialized'] = '[limboapi]: Loaded!' in text
+        checks['supported_protocol'] = 'Current LimboAPI version doesn' not in text
+        if args.world_protocol:
+            checks['world'] = report.get('world', {}).get('passed', False)
+        elif not args.startup_only:
             checks.update({'three_config_logins': len(report.get('attempts', [])) == 3 and all(
                 attempt.get('login_success') and attempt.get('config_finished') and
                 attempt.get('pack_statuses_sent') == ['ACCEPTED', 'DOWNLOADED', 'SUCCESSFUL']

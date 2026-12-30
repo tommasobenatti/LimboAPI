@@ -17,10 +17,12 @@
 
 package net.elytrium.limboapi.injection.login;
 
+import com.velocitypowered.api.network.ProtocolVersion;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.config.VelocityConfiguration;
 import com.velocitypowered.proxy.connection.client.AuthSessionHandler;
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
+import com.velocitypowered.proxy.protocol.packet.ServerLoginSuccessPacket;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -44,8 +46,13 @@ public final class VelocityLoginSupport {
   private static final MethodHandle IS_FULLY_CONNECTED;
   private static final MethodHandle CLUSTER;
   private static final MethodHandle CLUSTER_ADMISSION;
+  private static final MethodHandle SET_LOGIN_OPTIONS;
 
   private VelocityLoginSupport() {
+  }
+
+  public static void enableLoginCompression(ServerLoginSuccessPacket packet) throws Throwable {
+    SET_LOGIN_OPTIONS.invokeExact(packet, (byte) 0x02); // Minecraft 26.4 connection option: compression
   }
 
   public static boolean canRegister(VelocityServer server, ConnectedPlayer player) throws Throwable {
@@ -140,6 +147,9 @@ public final class VelocityLoginSupport {
   static {
     try {
       MethodHandles.Lookup lookup = MethodHandles.publicLookup();
+      SET_LOGIN_OPTIONS = ProtocolVersion.getProtocolVersion(778).isSupported()
+          ? lookup.findVirtual(ServerLoginSuccessPacket.class, "setOptions", MethodType.methodType(void.class, byte.class))
+          : null;
       MethodHandle check;
       try {
         check = lookup.findVirtual(VelocityServer.class, "canRegisterConnection",

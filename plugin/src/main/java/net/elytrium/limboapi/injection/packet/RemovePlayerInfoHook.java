@@ -54,7 +54,7 @@ public class RemovePlayerInfoHook extends RemovePlayerInfoPacket {
       try {
         ConnectedPlayer player = ((VelocityServerConnection) SERVER_CONN_FIELD.invokeExact((BackendPlaySessionHandler) handler)).getPlayer();
         UUID initialID = this.plugin.getInitialID(player);
-        if (this.getProfilesToRemove() instanceof List<UUID> uuids) {
+        if (!player.getUniqueId().equals(initialID) && this.getProfilesToRemove() instanceof List<UUID> uuids) {
           for (int i = 0; i < uuids.size(); i++) {
             if (player.getUniqueId().equals(uuids.get(i))) {
               uuids.set(i, initialID);

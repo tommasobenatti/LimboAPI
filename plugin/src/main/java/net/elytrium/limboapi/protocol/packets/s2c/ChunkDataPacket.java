@@ -203,7 +203,10 @@ public class ChunkDataPacket implements MinecraftPacket {
           }
         }
         if (version.compareTo(ProtocolVersion.MINECRAFT_1_17_1) > 0) {
-          long[] mask = this.create117Mask();
+          LightSection[] light = this.chunk.getLight();
+          BitSet lightSections = new BitSet(light.length);
+          lightSections.set(0, light.length);
+          long[] mask = lightSections.toLongArray();
           if (version.compareTo(ProtocolVersion.MINECRAFT_1_20) < 0) {
             buf.writeBoolean(true); // Trust edges.
           }
@@ -211,12 +214,12 @@ public class ChunkDataPacket implements MinecraftPacket {
           ProtocolTools.writeBitSet(buf, version, mask); // BlockLight mask.
           ProtocolUtils.writeVarInt(buf, 0); // EmptySkylight mask.
           ProtocolUtils.writeVarInt(buf, 0); // EmptyBlockLight mask.
-          ProtocolUtils.writeVarInt(buf, this.chunk.getLight().length);
-          for (LightSection section : this.chunk.getLight()) {
+          ProtocolUtils.writeVarInt(buf, light.length);
+          for (LightSection section : light) {
             ProtocolUtils.writeByteArray(buf, section.getSkyLight().getData());
           }
-          ProtocolUtils.writeVarInt(buf, this.chunk.getLight().length);
-          for (LightSection section : this.chunk.getLight()) {
+          ProtocolUtils.writeVarInt(buf, light.length);
+          for (LightSection section : light) {
             ProtocolUtils.writeByteArray(buf, section.getBlockLight().getData());
           }
         }

@@ -111,10 +111,15 @@ public class SimpleBlock implements VirtualBlock {
     );
 
     modernMap.forEach((modernID, versionMap) -> {
-      Short id = null;
+      short modernId = parseNumericId(modernID);
+      Short id = parseNumericId(versionMap.get(ProtocolVersion.MINIMUM_VERSION.toString()));
       for (ProtocolVersion version : ProtocolVersion.SUPPORTED_VERSIONS) {
-        id = parseNumericId(versionMap.getOrDefault(version.toString(), String.valueOf(id)));
-        SimpleBlock.MODERN_BLOCK_STATE_IDS_MAP.computeIfAbsent(version, k -> new ShortObjectHashMap<>()).put(parseNumericId(modernID), id);
+        // Carry the last encoded ID forward without turning unsigned bits into a signed decimal string.
+        String mappedId = versionMap.get(version.toString());
+        if (mappedId != null) {
+          id = parseNumericId(mappedId);
+        }
+        MODERN_BLOCK_STATE_IDS_MAP.computeIfAbsent(version, k -> new ShortObjectHashMap<>()).put(modernId, id);
       }
     });
 

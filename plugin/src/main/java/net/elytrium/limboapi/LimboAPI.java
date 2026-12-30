@@ -28,8 +28,6 @@ import com.velocitypowered.api.plugin.annotation.DataDirectory;
 import com.velocitypowered.api.proxy.Player;
 import com.velocitypowered.api.proxy.ProxyServer;
 import com.velocitypowered.api.proxy.server.RegisteredServer;
-import com.velocitypowered.natives.compression.VelocityCompressor;
-import com.velocitypowered.natives.util.Natives;
 import com.velocitypowered.proxy.VelocityServer;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.connection.MinecraftSessionHandler;
@@ -37,10 +35,7 @@ import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
 import com.velocitypowered.proxy.event.VelocityEventManager;
 import com.velocitypowered.proxy.network.Connections;
 import com.velocitypowered.proxy.protocol.MinecraftPacket;
-import com.velocitypowered.proxy.protocol.ProtocolUtils;
 import com.velocitypowered.proxy.protocol.StateRegistry;
-import com.velocitypowered.proxy.protocol.netty.MinecraftCompressDecoder;
-import com.velocitypowered.proxy.protocol.netty.MinecraftCompressorAndLengthEncoder;
 import com.velocitypowered.proxy.protocol.netty.MinecraftDecoder;
 import com.velocitypowered.proxy.protocol.netty.MinecraftEncoder;
 import com.velocitypowered.proxy.protocol.netty.MinecraftVarintLengthEncoder;
@@ -94,6 +89,7 @@ import net.elytrium.limboapi.injection.packet.MinecraftLimitedCompressDecoder;
 import net.elytrium.limboapi.injection.packet.PreparedPacketImpl;
 import net.elytrium.limboapi.injection.packet.RemovePlayerInfoHook;
 import net.elytrium.limboapi.injection.packet.UpsertPlayerInfoHook;
+import net.elytrium.limboapi.injection.packet.VelocityCompression;
 import net.elytrium.limboapi.injection.server.ServerConnectListener;
 import net.elytrium.limboapi.material.Biome;
 import net.elytrium.limboapi.protocol.LimboProtocol;
@@ -128,7 +124,8 @@ import org.slf4j.Logger;
 )
 public class LimboAPI implements LimboFactory {
 
-  private static final int SUPPORTED_MAXIMUM_PROTOCOL_VERSION_NUMBER = 777;
+  private static final int SUPPORTED_MINIMUM_PROXY_PROTOCOL = 777;
+  private static final int SUPPORTED_MAXIMUM_PROTOCOL_VERSION_NUMBER = 779;
 
   @MonotonicNonNull
   private static Logger LOGGER;
@@ -175,11 +172,11 @@ public class LimboAPI implements LimboFactory {
     this.nextServer = new ConcurrentHashMap<>();
 
     int maximumProtocolVersionNumber = ProtocolVersion.MAXIMUM_VERSION.getProtocol();
-    if (maximumProtocolVersionNumber < SUPPORTED_MAXIMUM_PROTOCOL_VERSION_NUMBER) {
+    if (maximumProtocolVersionNumber < SUPPORTED_MINIMUM_PROXY_PROTOCOL) {
       LOGGER.error("Please update Velocity (https://papermc.io/downloads#Velocity). LimboAPI support: https://ely.su/discord");
       this.server.shutdown();
       return;
-    } else if (maximumProtocolVersionNumber != SUPPORTED_MAXIMUM_PROTOCOL_VERSION_NUMBER) {
+    } else if (maximumProtocolVersionNumber > SUPPORTED_MAXIMUM_PROTOCOL_VERSION_NUMBER) {
       LOGGER.warn("Current LimboAPI version doesn't support current Velocity version (protocol version numbers: supported - {}, velocity - {})",
           SUPPORTED_MAXIMUM_PROTOCOL_VERSION_NUMBER, maximumProtocolVersionNumber);
       LOGGER.warn("Please update LimboAPI (https://github.com/Elytrium/LimboAPI/releases). LimboAPI support: https://ely.su/discord");
@@ -190,12 +187,7 @@ public class LimboAPI implements LimboFactory {
     SimpleBlockEntity.init();
     SimpleItem.init();
     SimpleTagManager.init();
-    LOGGER.info("Hooking into PlayerList/UpsertPlayerInfo and StateRegistry...");
     try {
-      LegacyPlayerListItemHook.init(this, LimboProtocol.PLAY_CLIENTBOUND_REGISTRY);
-      UpsertPlayerInfoHook.init(this, LimboProtocol.PLAY_CLIENTBOUND_REGISTRY);
-      RemovePlayerInfoHook.init(this, LimboProtocol.PLAY_CLIENTBOUND_REGISTRY);
-
       LimboProtocol.init();
     } catch (Throwable e) {
       throw new ReflectionException(e);
@@ -262,7 +254,16 @@ public class LimboAPI implements LimboFactory {
         true,
         Settings.IMP.MAIN.COMPATIBILITY_MODE
     );
-    this.reload();
+    this.applySettings();
+    // Intercept backend traffic only after preparing all packets and registering the listeners.
+    LOGGER.info("Hooking into PlayerList/UpsertPlayerInfo...");
+    try {
+      LegacyPlayerListItemHook.init(this, LimboProtocol.PLAY_CLIENTBOUND_REGISTRY);
+      UpsertPlayerInfoHook.init(this, LimboProtocol.PLAY_CLIENTBOUND_REGISTRY);
+      RemovePlayerInfoHook.init(this, LimboProtocol.PLAY_CLIENTBOUND_REGISTRY);
+    } catch (ReflectiveOperationException exception) {
+      throw new ReflectionException(exception);
+    }
 
     this.metricsFactory.make(this, 12530);
 
@@ -278,7 +279,9 @@ public class LimboAPI implements LimboFactory {
 
   @Subscribe(order = PostOrder.LAST)
   public void postProxyInitialization(ProxyInitializeEvent event) throws IllegalAccessException {
-    this.eventManagerHook.reloadHandlers();
+    if (this.eventManagerHook != null) {
+      this.eventManagerHook.reloadHandlers();
+    }
   }
 
   private boolean loadSettings() {
@@ -316,9 +319,12 @@ public class LimboAPI implements LimboFactory {
   }
 
   public synchronized void reload() {
-    if (!this.loadSettings()) {
-      return;
+    if (this.eventManagerHook != null && this.loadSettings()) {
+      this.applySettings();
     }
+  }
+
+  private void applySettings() {
     ComponentSerializer<Component, Component, String> serializer = Settings.IMP.SERIALIZER.getSerializer();
     if (serializer == null) {
       LOGGER.warn("The specified serializer could not be founded, using default. (LEGACY_AMPERSAND)");
@@ -442,6 +448,9 @@ public class LimboAPI implements LimboFactory {
 
   @Override
   public Limbo createLimbo(VirtualWorld world) {
+    if (this.eventManagerHook == null) {
+      throw new IllegalStateException("LimboAPI initialization did not complete");
+    }
     return new LimboImpl(this, world);
   }
 
@@ -550,8 +559,7 @@ public class LimboAPI implements LimboFactory {
       decoder = new MinecraftDiscardCompressDecoder();
     } else {
       int level = this.server.getConfiguration().getCompressionLevel();
-      VelocityCompressor compressor = Natives.compress.get().create(level);
-      decoder = new MinecraftLimitedCompressDecoder(threshold, compressor);
+      decoder = new MinecraftLimitedCompressDecoder(threshold, level);
     }
 
     if (Settings.IMP.MAIN.COMPATIBILITY_MODE && pipeline.context(Connections.COMPRESSION_DECODER) != null) {
@@ -570,18 +578,14 @@ public class LimboAPI implements LimboFactory {
     } else {
       int level = this.server.getConfiguration().getCompressionLevel();
       int compressionThreshold = this.server.getConfiguration().getCompressionThreshold();
-      VelocityCompressor compressor = Natives.compress.get().create(level);
       if (!Settings.IMP.MAIN.COMPATIBILITY_MODE) {
-        MinecraftCompressorAndLengthEncoder encoder = new MinecraftCompressorAndLengthEncoder(compressionThreshold, compressor);
+        ChannelHandler encoder = VelocityCompression.encoder(compressionThreshold, level);
         pipeline.remove(compressionHandler);
         pipeline.addBefore(Connections.MINECRAFT_ENCODER, Connections.COMPRESSION_ENCODER, encoder);
       }
 
       if (pipeline.get(Connections.COMPRESSION_DECODER) instanceof LimboCompressDecoder) {
-        MinecraftCompressDecoder decoder = new MinecraftCompressDecoder(compressionThreshold, compressor, ProtocolUtils.Direction.SERVERBOUND);
-        pipeline.replace(Connections.COMPRESSION_DECODER, Connections.COMPRESSION_DECODER, decoder);
-      } else if (Settings.IMP.MAIN.COMPATIBILITY_MODE) {
-        compressor.close();
+        pipeline.replace(Connections.COMPRESSION_DECODER, Connections.COMPRESSION_DECODER, VelocityCompression.decoder(compressionThreshold, level));
       }
     }
   }
@@ -705,7 +709,7 @@ public class LimboAPI implements LimboFactory {
   }
 
   public UUID getInitialID(Player player) {
-    return INITIAL_ID.get(player);
+    return INITIAL_ID.getOrDefault(player, player.getUniqueId());
   }
 
   public void releasePlayer(Player player) {

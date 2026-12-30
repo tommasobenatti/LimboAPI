@@ -50,6 +50,7 @@ public class LoginConfirmHandler implements MinecraftSessionHandler {
   private final Queue<MinecraftPacket> queuedPackets = new ArrayDeque<>();
   private final MinecraftConnection connection;
   private ConnectedPlayer player;
+  private Runnable afterAcknowledgement;
   private long queuedBytes;
   private boolean disconnected;
   private boolean rejected;
@@ -61,6 +62,10 @@ public class LoginConfirmHandler implements MinecraftSessionHandler {
 
   public void setPlayer(ConnectedPlayer player) {
     this.player = player;
+  }
+
+  public void setAfterAcknowledgement(Runnable afterAcknowledgement) {
+    this.afterAcknowledgement = afterAcknowledgement;
   }
 
   public boolean isDone() {
@@ -106,6 +111,11 @@ public class LoginConfirmHandler implements MinecraftSessionHandler {
   public boolean handle(LoginAcknowledgedPacket packet) {
     if (this.disconnected || this.rejected) {
       return true;
+    }
+    if (this.afterAcknowledgement != null) {
+      Runnable activateCompression = this.afterAcknowledgement;
+      this.afterAcknowledgement = null;
+      activateCompression.run();
     }
     this.plugin.setState(this.connection, StateRegistry.CONFIG);
     this.confirmation.complete(this);

@@ -21,6 +21,7 @@ import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -29,6 +30,7 @@ import static org.mockito.Mockito.when;
 import com.velocitypowered.proxy.connection.MinecraftConnection;
 import com.velocitypowered.proxy.connection.client.ConnectedPlayer;
 import com.velocitypowered.proxy.protocol.StateRegistry;
+import com.velocitypowered.proxy.protocol.packet.LoginAcknowledgedPacket;
 import com.velocitypowered.proxy.protocol.packet.PluginMessagePacket;
 import io.netty.buffer.Unpooled;
 import java.lang.reflect.Field;
@@ -47,6 +49,26 @@ class LoginConfirmHandlerTest {
     Field field = LimboAPI.class.getDeclaredField("LOGGER");
     field.setAccessible(true);
     field.set(null, mock(Logger.class));
+  }
+
+  @Test
+  void switchesFramingBeforeEnteringConfiguration() {
+    MinecraftConnection connection = mock(MinecraftConnection.class);
+    LimboAPI plugin = mock(LimboAPI.class);
+    Runnable switchFraming = mock(Runnable.class);
+    Runnable confirmed = mock(Runnable.class);
+    LoginConfirmHandler handler = new LoginConfirmHandler(plugin, connection);
+    handler.setAfterAcknowledgement(switchFraming);
+    handler.thenRun(confirmed);
+    verify(switchFraming, never()).run();
+
+    handler.handle(new LoginAcknowledgedPacket());
+
+    var order = inOrder(switchFraming, plugin, confirmed);
+    order.verify(switchFraming).run();
+    order.verify(plugin).setState(connection, StateRegistry.CONFIG);
+    order.verify(confirmed).run();
+    verify(switchFraming).run();
   }
 
   @Test
@@ -143,7 +165,7 @@ class LoginConfirmHandlerTest {
     handler.waitForConfirmation(() -> {
       throw new IllegalStateException("test failure");
     });
-    handler.handle(new com.velocitypowered.proxy.protocol.packet.LoginAcknowledgedPacket());
+    handler.handle(new LoginAcknowledgedPacket());
     assertEquals(0, packet.refCnt());
     verify(connection).close(true);
   }

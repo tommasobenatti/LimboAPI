@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased — scoreboard reconfiguration
+## 1.1.27-MCExp-CTD439.1 — 2026-12-30
+
+- Support Velocity-CTD 439/440 and Minecraft 26.4.1 (protocol 779) with Crumple compression.
+- Retain the velocity-native path on CTD 410/411/428/429. Add Minecraft 26.4 (778) packet IDs, registries, tags and deferred login compression.
+- Install player-list hooks after packet initialization. Preserve the backend profile when the login UUID is absent and retain the hat flag on UUID rewrites.
+- Exercise the packaged plugin with a compressed 26.4.x login and world spawn. Check the latest CTD release weekly.
+- Keep LimboReconnect 1.1.7-MCExp-CTD428.1 when upgrading from the MCExp 428.1 pair.
+
+### Scoreboard reconfiguration
 
 - Notify native CONFIG entry/ack events during limbo entry and backend handoff.
 - Restore VSA/TAB sidebar packets after reconnect while preserving /sb choices.
